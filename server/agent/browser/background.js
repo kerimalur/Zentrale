@@ -1,4 +1,5 @@
 // Fokus-Erweiterung: zählt die Zeit pro Webseite (nur im vordersten, aktiven Browserfenster) und meldet sie an die Zentrale.
+// Fokus-Schutz: sperrt 18+-Seiten und Suchmaschinen ohne SafeSearch (Liste kommt von der Zentrale, wirkt auch ohne Tailscale).
 importScripts('config.js');
 
 const LEERLAUF_SEK = 120;
@@ -58,6 +59,60 @@ async function senden() {
     if (r.ok) await chrome.storage.local.set({ puffer: {} });
   } catch {}
 }
+
+// ---------- Fokus-Schutz ----------
+let schutzSet = null;
+const GESPERRT = chrome.runtime.getURL('gesperrt.html');
+
+async function schutzSetLaden() {
+  if (schutzSet) return schutzSet;
+  const { schutzListe } = await chrome.storage.local.get('schutzListe');
+  schutzSet = new Set(String(schutzListe || '').split('\n').filter(Boolean));
+  return schutzSet;
+}
+
+async function schutzListeHolen() {
+  try {
+    const { schutzHash, schutzZeit } = await chrome.storage.local.get(['schutzHash', 'schutzZeit']);
+    if (schutzHash && Date.now() - (schutzZeit || 0) < 6 * 3600_000) return;
+    const r = await fetch(CONFIG.adresse + '/api/fokus/agent/schutzliste', { headers: { Authorization: 'Bearer ' + CONFIG.token } });
+    if (!r.ok) return;
+    const hash = r.headers.get('X-Hash') || '';
+    const text = await r.text();
+    if (text.length < 1000) return;
+    await chrome.storage.local.set({ schutzListe: text, schutzHash: hash, schutzZeit: Date.now() });
+    schutzSet = new Set(text.split('\n').filter(Boolean));
+  } catch {}
+}
+
+function hostVon(url) {
+  try {
+    const u = new URL(url);
+    if (!/^https?:$/.test(u.protocol)) return null;
+    return u.hostname.toLowerCase().replace(/\.$/, '');
+  } catch { return null; }
+}
+
+async function istGesperrt(url) {
+  const h = hostVon(url);
+  if (!h) return false;
+  const set = await schutzSetLaden();
+  const teile = h.split('.');
+  for (let i = 0; i < teile.length - 1; i++) if (set.has(teile.slice(i).join('.'))) return true;
+  return false;
+}
+
+async function pruefen(tabId, url) {
+  if (url && !url.startsWith(GESPERRT) && (await istGesperrt(url))) {
+    try { await chrome.tabs.update(tabId, { url: GESPERRT }); } catch {}
+  }
+}
+
+chrome.tabs.onUpdated.addListener((id, info, tab) => { if (info.url) pruefen(id, info.url); else if (info.status === 'loading' && tab?.url) pruefen(id, tab.url); });
+chrome.alarms.create('schutzliste', { periodInMinutes: 60 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'schutzliste') schutzListeHolen(); });
+chrome.runtime.onStartup.addListener(schutzListeHolen);
+chrome.runtime.onInstalled.addListener(schutzListeHolen);
 
 chrome.idle.setDetectionInterval(LEERLAUF_SEK);
 chrome.tabs.onActivated.addListener(abrechnen);

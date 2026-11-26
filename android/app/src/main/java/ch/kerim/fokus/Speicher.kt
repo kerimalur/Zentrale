@@ -30,6 +30,16 @@ class Speicher(ctx: Context) {
         get() = p.getString("puffer", "{}")!!
         set(v) = p.edit().putString("puffer", v).apply()
 
+    // ---------- Fokus-Schutz ----------
+    /** Schutz-Einstellungen aus der Zentrale (DNS, erlaubte Browser, Suchmaschinen, Hash der 18+-Liste). */
+    var schutzKonfig: String
+        get() = p.getString("schutzKonfig", "{}")!!
+        set(v) = p.edit().putString("schutzKonfig", v).apply()
+    /** Hash der gespeicherten 18+-Liste. */
+    var schutzListeHash: String
+        get() = p.getString("schutzListeHash", "")!!
+        set(v) = p.edit().putString("schutzListeHash", v).apply()
+
     // ---------- Handy-Parkplatz ----------
     /** Beginn der laufenden Parkzeit (ms), 0 = nicht geparkt. */
     var parkSeit: Long
@@ -57,7 +67,8 @@ class Speicher(ctx: Context) {
     val gekoppelt: Boolean get() = !token.isNullOrEmpty()
 
     fun entkoppeln() {
-        p.edit().remove("token").remove("sperren").remove("regeln").remove("puffer").apply()
+        // Sperren bleiben bestehen (feste Sperren sollen nicht durch Entkoppeln verschwinden)
+        p.edit().remove("token").remove("puffer").apply()
     }
 
     fun sperren(): JSONArray = try { JSONArray(letzteSperren) } catch (e: Exception) { JSONArray() }

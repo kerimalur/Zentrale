@@ -34,5 +34,19 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_config" />
         </service>
+
+        <!-- Fokus-Schutz: Geräteadministrator gegen einfaches Deinstallieren -->
+        <receiver
+            android:name=".AdminEmpfaenger"
+            android:exported="true"
+            android:label="@string/service_name"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/geraete_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

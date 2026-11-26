@@ -36,6 +36,22 @@ object Api {
         throw Exception(a.json?.optString("fehler")?.takeIf { it.isNotEmpty() } ?: "Fehler ${a.status}")
     }
 
+    /** 18+-Liste der Zentrale (eine Domain pro Zeile) oder null. */
+    fun schutzListe(s: Speicher): String? {
+        val c = URL("${s.adresse}/api/fokus/agent/schutzliste").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 8000
+            c.readTimeout = 60000
+            c.setRequestProperty("Authorization", "Bearer ${s.token}")
+            if (c.responseCode != 200) return null
+            return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            return null
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun diagnose(s: Speicher, text: String): Antwort =
         post("${s.adresse}/api/fokus/agent/diagnose", s.token, JSONObject().put("text", text))
 
@@ -47,13 +63,13 @@ object Api {
     }
 
     /** Sendet die gesammelte Zeit und liefert die aktuellen Sperren zurück. */
-    fun bericht(s: Speicher, zeiten: Map<String, Int>, jetzt: String?, parken: JSONObject): Antwort {
+    fun bericht(s: Speicher, zeiten: Map<String, Int>, jetzt: String?, parken: JSONObject, schutz: JSONObject): Antwort {
         val eintraege = JSONArray()
         for ((key, sek) in zeiten) {
             val (art, name) = teilen(key)
             eintraege.put(JSONObject().put("art", art).put("name", name).put("sek", sek))
         }
-        val body = JSONObject().put("version", "android-1.3").put("eintraege", eintraege).put("parken", parken)
+        val body = JSONObject().put("version", "android-1.4").put("eintraege", eintraege).put("parken", parken).put("schutz", schutz)
         if (jetzt != null) {
             val (art, name) = teilen(jetzt)
             body.put("jetzt", JSONObject().put("art", art).put("name", name))

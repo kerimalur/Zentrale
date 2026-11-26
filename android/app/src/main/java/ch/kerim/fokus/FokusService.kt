@@ -24,6 +24,7 @@ class FokusService : AccessibilityService() {
     private val netz = Executors.newSingleThreadExecutor()
     private lateinit var speicher: Speicher
     lateinit var parken: Parken
+    lateinit var schutz: Schutz
 
     private val puffer = HashMap<String, Int>()
     private var jetzt: String? = null
@@ -105,6 +106,8 @@ class FokusService : AccessibilityService() {
         super.onServiceConnected()
         instanz = this
         speicher = Speicher(this)
+        schutz = Schutz(this, speicher)
+        netz.execute { try { schutz.listeAktualisieren() } catch (_: Exception) {} }
         try {
             val alt = speicher.puffer
             val o = JSONObject(alt)
@@ -213,13 +216,14 @@ class FokusService : AccessibilityService() {
         val kopie = HashMap(puffer)
         val j = jetzt
         val parkBericht = parken.berichtJson()
+        val schutzBericht = try { schutz.bericht() } catch (_: Exception) { JSONObject().put("ok", false).put("gruende", org.json.JSONArray().put("Schutz-Prüfung fehlgeschlagen")) }
         val gesendet = HashSet<Long>()
         val fertig = parkBericht.optJSONArray("fertig")
         if (fertig != null) for (i in 0 until fertig.length()) gesendet.add(fertig.getJSONObject(i).optLong("von"))
         speichern()
         netz.execute {
             try {
-                val a = Api.bericht(speicher, kopie, j, parkBericht)
+                val a = Api.bericht(speicher, kopie, j, parkBericht, schutzBericht)
                 if (a.status == 200 && a.json != null) {
                     handler.post {
                         for ((k, v) in kopie) {
@@ -232,6 +236,10 @@ class FokusService : AccessibilityService() {
                     a.json.optJSONObject("parken")?.let { speicher.parkKonfig = it.toString() }
                     speicher.letzteSperren = (a.json.optJSONArray("sperren") ?: org.json.JSONArray()).toString()
                     speicher.bereichRegeln = (a.json.optJSONObject("bereichRegeln") ?: JSONObject()).toString()
+                    a.json.optJSONObject("schutz")?.let {
+                        speicher.schutzKonfig = it.toString()
+                        try { schutz.listeAktualisieren() } catch (_: Exception) {}
+                    }
                     speicher.letzterStatus = "gesendet " + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.GERMAN).format(java.util.Date())
                 } else if (a.status == 401) {
                     speicher.letzterStatus = "Token ungültig – bitte neu koppeln"
@@ -251,12 +259,15 @@ class FokusService : AccessibilityService() {
             if (ip != null && ip != packageName) inspektorSammeln(ip)
             return
         }
-        if (event == null || !::speicher.isInitialized || !speicher.gekoppelt) return
+        if (event == null || !::speicher.isInitialized) return
         val nun = System.currentTimeMillis()
         if (nun - letzteAuswertung < 350) return
         letzteAuswertung = nun
         val pkg = event.packageName?.toString() ?: return
         if (pkg in ignorierte) return
+        // Fokus-Schutz (18+, SafeSearch, Browser, Einstellungen) gilt immer – auch ohne Kopplung und ohne Zentrale
+        if (schutzPruefen(pkg)) return
+        if (!speicher.gekoppelt) return
         // Handy geparkt (Pixel Stand): Spiele und die gewählten Apps (Standard: Snapchat, YouTube) sind gesperrt
         if (::parken.isInitialized && parken.blockiert(pkg, label(pkg))) {
             sperrenAktion { performGlobalAction(GLOBAL_ACTION_HOME); hinweis("Handy ist geparkt – ${label(pkg)} gesperrt") }
@@ -289,6 +300,95 @@ class FokusService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    // ---------- Fokus-Schutz ----------
+    private val einstellungsPakete = setOf(
+        "com.android.settings", "com.google.android.packageinstaller", "com.android.packageinstaller",
+        "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+    )
+    private val sperrWoerter = listOf(
+        "deinstallieren", "uninstall", "beenden erzwingen", "force stop", "deaktivieren", "deactivate", "verwenden", "use ",
+        "speicher leeren", "clear storage", "daten löschen", "clear data", "administrator", "admin-app", "admin app", "bedienungshilfe", "accessibility",
+    )
+
+    /** Gibt true zurück, wenn der Schutz eingegriffen hat. */
+    private fun schutzPruefen(pkg: String): Boolean {
+        if (!::schutz.isInitialized) return false
+        try {
+            if (pkg in einstellungsPakete) {
+                if (einstellungGesperrt()) {
+                    sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Fokus-Schutz: Diese Einstellung ist gesperrt") }
+                    return true
+                }
+                return false
+            }
+            val istBrowser = browser.containsKey(pkg) || pkg in schutz.browserPakete()
+            if (!istBrowser) return false
+            if (pkg !in schutz.erlaubteBrowser) {
+                sperrenAktion { performGlobalAction(GLOBAL_ACTION_HOME); hinweis("${label(pkg)} ist gesperrt – nur Chrome ist erlaubt (Fokus-Schutz)") }
+                return true
+            }
+            if (!schutz.dnsOk()) {
+                sperrenAktion { performGlobalAction(GLOBAL_ACTION_HOME); hinweis("Browser gesperrt: Privates DNS muss auf ${schutz.dnsName} stehen (Einstellungen → Netzwerk & Internet → Privates DNS)") }
+                return true
+            }
+            val root = rootInActiveWindow ?: return false
+            val urlId = browser[pkg]
+            val urlKnoten = urlId?.let { root.findAccessibilityNodeInfosByViewId(it).firstOrNull() }
+            if (urlKnoten == null) {
+                // Keine Adressleiste = Einstellungen des Browsers: «Sicheres DNS» nicht ändern lassen
+                if (bildschirmTexte(root, 300).any { it.contains("sicheres dns") || it.contains("secure dns") }) {
+                    sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Fokus-Schutz: «Sicheres DNS» ist gesperrt") }
+                    return true
+                }
+                return false
+            }
+            val text = urlKnoten.text?.toString()?.trim()?.lowercase().orEmpty()
+            if (text.startsWith("chrome://flags") || text.startsWith("chrome://net-internals")) {
+                sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Fokus-Schutz: Diese Seite ist gesperrt") }
+                return true
+            }
+            val host = hostVon(text)
+            if (host != null && schutz.hostGesperrt(host)) {
+                sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Seite gesperrt (Fokus-Schutz)") }
+                return true
+            }
+        } catch (_: Exception) {}
+        return false
+    }
+
+    private fun hostVon(t: String): String? {
+        if (t.isEmpty() || t.contains(' ')) return null
+        val h = t.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':').trimEnd('.')
+        return if (h.contains('.')) h else null
+    }
+
+    /** Einstellungsseiten, mit denen man den Schutz ausschalten oder die App entfernen könnte. */
+    private fun einstellungGesperrt(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val texte = bildschirmTexte(root, 400)
+        // «Privates DNS» ändern – nur sperren, wenn es gerade stimmt (sonst muss man es ja einstellen können)
+        if (texte.any { it.contains("hostname des anbieters") || it.contains("private dns provider hostname") } && schutz.dnsOk()) return true
+        // Solange der Schutz nicht vollständig eingerichtet ist (Geräteadministrator aus), nichts weiter sperren
+        if (!schutz.adminAktiv()) return false
+        val unsere = texte.any { it == "fokus" || it.contains("fokus (zentrale)") }
+        if (!unsere) return false
+        return texte.any { t -> sperrWoerter.any { t.contains(it) } }
+    }
+
+    private fun bildschirmTexte(root: AccessibilityNodeInfo, max: Int): List<String> {
+        val r = ArrayList<String>()
+        var anzahl = 0
+        fun gehen(n: AccessibilityNodeInfo?, tiefe: Int) {
+            if (n == null || anzahl > max || tiefe > 30) return
+            anzahl++
+            n.text?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { r.add(it) }
+            n.contentDescription?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { r.add(it) }
+            for (i in 0 until n.childCount) gehen(n.getChild(i), tiefe + 1)
+        }
+        gehen(root, 0)
+        return r
     }
 
     private fun appPasst(pkg: String, wert: String): Boolean {

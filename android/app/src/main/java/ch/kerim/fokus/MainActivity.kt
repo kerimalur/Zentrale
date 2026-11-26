@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var wurzel: LinearLayout
     private val handler = Handler(Looper.getMainLooper())
     private val netz = Executors.newSingleThreadExecutor()
+    private val schutzLokal by lazy { Schutz(this, s) }
     private val auffrischen = object : Runnable {
         override fun run() { zeichnen(); handler.postDelayed(this, 3000) }
     }
@@ -80,7 +81,8 @@ class MainActivity : Activity() {
     private var letzteAnsicht = ""
 
     private fun zeichnen() {
-        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}"
+        val sz = FokusService.instanz?.schutz ?: schutzLokal
+        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}|${sz.dnsOk()}|${sz.adminAktiv()}|${sz.listeAnzahl}"
         if (ansicht == letzteAnsicht) return
         // Während der Eingabe nicht neu zeichnen
         if (!s.gekoppelt && letzteAnsicht.startsWith("false|") && wurzel.childCount > 0) { letzteAnsicht = ansicht; return }
@@ -125,6 +127,32 @@ class MainActivity : Activity() {
             }
             wurzel.addView(text("Status: ${s.letzterStatus}", 14f))
             wurzel.addView(text("Sperren: ${s.sperren().length()} aktiv", 14f))
+
+            // Fokus-Schutz (18+, SafeSearch)
+            val schutz = FokusService.instanz?.schutz ?: schutzLokal
+            val gruen = Color.parseColor("#15803d")
+            val rot = Color.parseColor("#b42318")
+            wurzel.addView(text("Fokus-Schutz", 20f, true))
+            val dnsOk = schutz.dnsOk()
+            wurzel.addView(text(if (dnsOk) "Privates DNS: ${schutz.dnsName} ✓" else "Privates DNS: FEHLT – alle Browser sind gesperrt", 16f, true, if (dnsOk) gruen else rot))
+            if (!dnsOk) {
+                wurzel.addView(text("Einstellungen → Netzwerk & Internet → Privates DNS → «Hostname des Anbieters für privates DNS» → ${schutz.dnsName} → Speichern."))
+                wurzel.addView(knopf("Netzwerk-Einstellungen öffnen") { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
+            }
+            val admin = schutz.adminAktiv()
+            wurzel.addView(text(if (admin) "Schutz vor Deinstallation: an ✓" else "Schutz vor Deinstallation: AUS", 16f, true, if (admin) gruen else rot))
+            if (!admin) {
+                wurzel.addView(text("Einmal aktivieren. Danach lassen sich die Fokus-App, ihre Bedienungshilfe und dieser Schutz nicht mehr einfach ausschalten."))
+                wurzel.addView(knopf("Schutz vor Deinstallation aktivieren") {
+                    startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                        .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, schutz.adminKomponente())
+                        .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Verhindert, dass der Fokus-Schutz in einem schwachen Moment einfach entfernt wird."))
+                })
+            }
+            val anzahl = schutz.listeAnzahl
+            wurzel.addView(text(if (anzahl > 0) "18+-Liste: ${"%,d".format(anzahl).replace(',', '\'')} Seiten gesperrt" else "18+-Liste: noch nicht geladen (kommt mit der nächsten Verbindung zur Zentrale)", 14f,
+                farbe = if (anzahl > 0) gruen else rot))
+            wurzel.addView(text("Erlaubter Browser: Chrome. Andere Browser, Suchmaschinen ohne SafeSearch und 18+-Seiten sind gesperrt – auch ohne Tailscale.", 12f, farbe = Color.GRAY))
 
             // Handy-Parkplatz
             wurzel.addView(text("Handy-Parkplatz", 20f, true))

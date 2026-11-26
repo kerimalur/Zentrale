@@ -17,6 +17,17 @@ export interface FParken {
   tag: FParkTag;
   verlauf: { tag: string; sek: number }[];
 }
+export interface FSchutzGeraet { id: string; name: string; art: 'android' | 'windows'; ok: boolean | null; gruende: string[]; zeit: number | null; liste: number | null; admin: boolean | null }
+export interface FSchutz {
+  youtube: 'moderat' | 'streng';
+  dns: string;
+  liste: { hash: string; anzahl: number; zeit: number; fehler: string | null };
+  pihole: { zeit: number; fehler: string | null; listen: number; safesearch: number };
+  suchmaschinen: number;
+  browserErlaubt: string[];
+  verstoesse: { zeit: number; geraet: string; grund: string }[];
+  geraete: FSchutzGeraet[];
+}
 export interface FokusZustand {
   zeit: number; tag: string; heute: string;
   geraete: FGeraet[];
@@ -32,4 +43,5 @@ export interface FokusZustand {
   code: { bis: number } | null;
   diagnose: { zeit: number; geraet: string; text: string } | null;
   parken: FParken;
+  schutz: FSchutz;
 }

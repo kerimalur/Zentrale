@@ -7,6 +7,7 @@ import { tagKey, uhrzeit, minutenJetzt, zuMinuten } from './util.mjs';
 import { config } from './config.mjs';
 import { piholeAnfrage } from './collect/services.mjs';
 import { ereignis } from './ereignisse.mjs';
+import { schutzAusBericht, schutzFuerGeraet, schutzZustand, schutzLauf } from './schutz.mjs';
 
 const ARTEN = new Set(['app', 'prog', 'web']);
 const GERAETE_ARTEN = new Set(['android', 'windows', 'linux', 'browser']);
@@ -156,9 +157,10 @@ export function bericht(g, b, req) {
   for (const ip of Array.isArray(b?.ips) ? b.ips.slice(0, 6) : []) if (gueltigeIp(String(ip))) ips.add(String(ip));
   g.ips = [...ips].slice(-6);
   parkBericht(g, b?.parken);
+  schutzAusBericht(g, b?.schutz);
   save();
   const pk = parkDb().konfig;
-  return { ok: true, sperren: sperrenFuerGeraet(g), bereiche: BEREICHE, bereichRegeln: BEREICH_REGELN, intervall: 30, parken: { dnd: pk.dnd, spiele: pk.spiele, apps: pk.apps } };
+  return { ok: true, sperren: sperrenFuerGeraet(g), bereiche: BEREICHE, bereichRegeln: BEREICH_REGELN, intervall: 30, parken: { dnd: pk.dnd, spiele: pk.spiele, apps: pk.apps }, schutz: schutzFuerGeraet() };
 }
 
 // ---------- Handy-Parkplatz (Pixel Stand): Parkzeit = Handy-freie Zeit ----------
@@ -588,6 +590,7 @@ export function fokusZustand(tagParam) {
     code: f.code && f.code.bis > nun ? { bis: f.code.bis } : null,
     diagnose: f.diagnose || null,
     parken: parkZustand(tag),
+    schutz: schutzZustand(Object.values(f.geraete)),
   };
 }
 
@@ -595,6 +598,7 @@ export function fokusZustand(tagParam) {
 export async function fokusLauf() {
   const f = fokusDb();
   if (f.sperren.length || f.pihole.hash) await piholeSync();
+  await schutzLauf().catch((e) => console.error('[fokus-schutz]', e.message));
   const grenze = tagKey(jetzt() - AUFBEWAHRUNG_TAGE * 86_400_000);
   let geaendert = false;
   for (const tag of Object.keys(f.tage)) if (tag < grenze) { delete f.tage[tag]; delete f.stunden[tag]; geaendert = true; }

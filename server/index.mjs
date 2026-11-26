@@ -22,6 +22,7 @@ import { pcWecken, pcAusschalten, pcSchluesselZeile } from './pc.mjs';
 import { tvAbfragen, tvTaste, tvLautstaerke, tvEinschalten } from './tv.mjs';
 import { garminDaten, garminHistorie } from './collect/garmin.mjs';
 import { tagescheckSenden } from './tagescheck.mjs';
+import { schutzListe, schutzWacheBericht, schutzSetzen, schutzListeLaden, schutzPihole } from './schutz.mjs';
 import { fokusZustand, fokusLauf, koppelcodeErzeugen, koppeln, geraetVonToken, geraetEntfernen, geraetSetzen as fokusGeraetSetzen, bericht as fokusBericht, diagnoseSpeichern, sperreSetzen, sperreLoeschen, kategorieSetzen, piholeSync, parkKonfigSetzen } from './fokus.mjs';
 import { dukascopyTakt, dukascopyZustand } from './dukascopy.mjs';
 import { tradingZustand, tradingPaar, tradingLauf, tradingNeuLaden, tradingEinstellungenSetzen, tradingTestMeldung, gvaPruefer, gvaMonat, gvaDetail, PAARE } from './trading.mjs';
@@ -108,6 +109,21 @@ async function api(req, res, url) {
     if (!g) return json(res, 401, { fehler: 'Ungültiges Token' });
     return json(res, 200, fokusBericht(g, await body(req), req));
   }
+  // Fokus-Schutz: 18+-Liste für die Geräte (eine Domain pro Zeile) und Rückmeldung der Windows-Schutz-Wache
+  if (p === '/api/fokus/agent/schutzliste' && m === 'GET') {
+    const g = geraetVonToken(req);
+    if (!g) return json(res, 401, { fehler: 'Ungültiges Token' });
+    const l = schutzListe();
+    if (!l) return json(res, 503, { fehler: 'Liste noch nicht geladen' });
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Hash': l.hash, 'Cache-Control': 'no-store' });
+    return res.end(l.text);
+  }
+  if (p === '/api/fokus/agent/schutz' && m === 'POST') {
+    const g = geraetVonToken(req);
+    if (!g) return json(res, 401, { fehler: 'Ungültiges Token' });
+    const r = schutzWacheBericht(g, await body(req));
+    return r.fehler ? json(res, r.status || 400, { fehler: r.fehler }) : json(res, 200, r);
+  }
 
   // ---------- Google-Anmeldung: Rückkehr von Google (ohne Cookie, weil die Weiterleitung von accounts.google.com kommt; geschützt über «state») ----------
   if (p === '/api/google/zurueck' && m === 'GET') {
@@ -163,6 +179,15 @@ async function api(req, res, url) {
     return r.fehler ? json(res, 400, { fehler: r.fehler }) : json(res, 200, r);
   }
   if (p === '/api/fokus/pihole' && m === 'POST') { await piholeSync(true); return json(res, 200, fokusZustand().pihole); }
+  if (p === '/api/fokus/schutz' && m === 'POST') {
+    const r = schutzSetzen(await body(req));
+    return r.fehler ? json(res, r.status || 400, { fehler: r.fehler }) : json(res, 200, r);
+  }
+  if (p === '/api/fokus/schutz/abgleich' && m === 'POST') {
+    await schutzListeLaden(true);
+    await schutzPihole(true);
+    return json(res, 200, fokusZustand().schutz);
+  }
 
   // ---------- Trading (Tab «Trading»: GVA-Linien, Treffer-Meldungen) ----------
   if (p === '/api/trading' && m === 'GET') return json(res, 200, tradingZustand());
@@ -494,12 +519,12 @@ async function api(req, res, url) {
 }
 
 // Programme der Fokus-Agenten zum Herunterladen (enthalten keine Geheimnisse; die Zentrale ist nur im Tailnet erreichbar).
-const AGENT_DATEIEN = { '/agent/windows.ps1': 'windows.ps1', '/agent/browser/manifest.json': 'browser/manifest.json', '/agent/browser/background.js': 'browser/background.js', '/agent/fokus.apk': 'fokus.apk' };
+const AGENT_DATEIEN = { '/agent/windows.ps1': 'windows.ps1', '/agent/browser/manifest.json': 'browser/manifest.json', '/agent/browser/background.js': 'browser/background.js', '/agent/browser/gesperrt.html': 'browser/gesperrt.html', '/agent/fokus.apk': 'fokus.apk' };
 function agentDatei(res, pfad) {
   const rel = AGENT_DATEIEN[pfad];
   if (!rel) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Nicht gefunden'); }
   const inhalt = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), 'agent', rel));
-  res.writeHead(200, { 'Content-Type': rel.endsWith('.apk') ? 'application/vnd.android.package-archive' : rel.endsWith('.json') ? 'application/json' : rel.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(200, { 'Content-Type': rel.endsWith('.apk') ? 'application/vnd.android.package-archive' : rel.endsWith('.json') ? 'application/json' : rel.endsWith('.js') ? 'text/javascript; charset=utf-8' : rel.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(inhalt);
 }
 

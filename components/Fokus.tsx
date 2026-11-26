@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { holen, senden, kopieren } from '@/lib/api';
 import { relativ } from '@/lib/format';
-import type { FEintrag, FGeraet, FKategorie, FParken, FSperre, FokusZustand } from '@/lib/fokus';
+import type { FEintrag, FGeraet, FKategorie, FParken, FSchutz, FSperre, FokusZustand } from '@/lib/fokus';
 import { Icon, Schalter, type IconName } from './ui';
 import { Popup } from './NetzBausteine';
 
@@ -79,6 +79,8 @@ export function Fokus() {
       </section>
 
       <ParkKarte p={d.parken} heute={d.heute} onEinstellungen={() => setParkPopup(true)} onTag={(t) => setTag(t >= d.heute ? null : t)} />
+
+      {d.schutz && <SchutzKarte s={d.schutz} onNeu={laden} />}
 
       <section className="karte in" aria-label="Geräte">
         <h2 className="karte-titel">Geräte <small><button className="knopf-klein press" onClick={() => setKoppeln(true)}>Gerät koppeln</button></small></h2>
@@ -189,6 +191,56 @@ export function Fokus() {
 }
 
 const uhr = (ms: number) => new Date(ms).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+
+// Fokus-Schutz: SafeSearch und 18+-Sperre auf allen Geräten, auch ohne Tailscale. Fest – nur strenger stellbar.
+function SchutzKarte({ s, onNeu }: { s: FSchutz; onNeu: () => void }) {
+  const [laeuft, setLaeuft] = useState(false);
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const alleOk = s.geraete.length > 0 && s.geraete.every((g) => g.ok === true);
+  const abgleichen = async () => {
+    setLaeuft(true); setMeldung(null);
+    try { await senden('/api/fokus/schutz/abgleich'); onNeu(); } catch (e) { setMeldung((e as Error).message); }
+    setLaeuft(false);
+  };
+  const strenger = async () => {
+    if (!confirm('YouTube auf «streng» stellen? Das lässt sich nicht mehr zurückstellen.')) return;
+    try { await senden('/api/fokus/schutz', { youtube: 'streng' }); onNeu(); } catch (e) { setMeldung((e as Error).message); }
+  };
+  return (
+    <section className="karte in" aria-label="Fokus-Schutz">
+      <h2 className="karte-titel">Fokus-Schutz <small><span className={`pille nw-erreich ${alleOk ? 'offen' : 'teil'}`}>{alleOk ? 'überall aktiv' : 'unvollständig'}</span></small></h2>
+      {s.geraete.length === 0 && <div className="leise" style={{ padding: '6px 0' }}>Noch kein Handy oder PC gekoppelt.</div>}
+      {s.geraete.map((g) => (
+        <div key={g.id} className="zeile nw-zeile" style={{ cursor: 'default' }}>
+          <span className={`nw-punkt ${g.ok === true ? 'gruen' : g.ok === false ? 'rot' : 'gelb'}`} aria-hidden />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b>{g.name}</b> <span className="leise" style={{ fontSize: 12 }}>{g.art === 'android' ? 'Handy' : 'Windows'}</span>
+            <div className="leise" style={{ fontSize: 12 }}>
+              {g.ok === true ? `geschützt${g.zeit ? ` · gemeldet ${relativ(g.zeit)}` : ''}` : g.gruende.join(' · ') || 'unbekannt'}
+            </div>
+          </span>
+        </div>
+      ))}
+      <div className="leise" style={{ fontSize: 12.5, marginTop: 10, lineHeight: 1.6 }}>
+        <div>18+-Liste: {s.liste.anzahl ? `${s.liste.anzahl.toLocaleString('de-CH')} Seiten` : 'noch nicht geladen'}{s.liste.zeit ? `, Stand ${relativ(s.liste.zeit)}` : ''}{s.liste.fehler ? <span style={{ color: 'var(--fehler)' }}> · Fehler: {s.liste.fehler}</span> : null}</div>
+        <div>Pi-hole: {s.pihole.fehler ? <span style={{ color: 'var(--fehler)' }}>{s.pihole.fehler}</span> : s.pihole.zeit ? `${s.pihole.listen} Sperrlisten, SafeSearch für ${s.pihole.safesearch} Suchdienste · ${relativ(s.pihole.zeit)}` : 'noch nicht abgeglichen'}</div>
+        <div>DNS auf den Geräten: {s.dns} · {s.suchmaschinen} Suchmaschinen ohne SafeSearch gesperrt · Handy: nur Chrome erlaubt</div>
+        <div>YouTube: {s.youtube === 'streng' ? 'streng' : 'moderat'} {s.youtube !== 'streng' && <button className="knopf-klein press" style={{ marginLeft: 6 }} onClick={strenger}>strenger stellen</button>}</div>
+      </div>
+      {s.verstoesse.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <b style={{ fontSize: 13 }}>Letzte Umgehungsversuche</b>
+          {s.verstoesse.slice(0, 5).map((v, i) => <div key={i} className="leise" style={{ fontSize: 12 }}>{relativ(v.zeit)} · {v.geraet}: {v.grund}</div>)}
+        </div>
+      )}
+      <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button className="knopf-klein press" onClick={abgleichen} disabled={laeuft}>{laeuft ? 'Gleiche ab …' : 'Jetzt abgleichen'}</button>
+        {meldung && <span style={{ color: 'var(--fehler)', fontSize: 12 }}>{meldung}</span>}
+      </div>
+      <div className="leise" style={{ fontSize: 12, marginTop: 8 }}>Der Schutz ist fest: Es gibt keinen Schalter zum Ausschalten.</div>
+    </section>
+  );
+}
 
 // Handy-Parkplatz: Zeit auf dem Pixel Stand = Handy-freie Zeit, nur innerhalb des Fensters (Standard 07:30–23:00).
 function ParkKarte({ p, heute, onEinstellungen, onTag }: { p: FParken; heute: string; onEinstellungen: () => void; onTag: (tag: string) => void }) {
