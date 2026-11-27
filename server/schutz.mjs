@@ -239,18 +239,19 @@ export async function schutzPihole(erzwingen = false) {
   try {
     // 1) Sperrlisten (18+ und verschlüsseltes DNS) eintragen
     const l = await piholeAnfrage('GET', '/lists');
-    if (l.status !== 200) throw new Error(`Pi-hole Listen: HTTP ${l.status}`);
+    if (l.status !== 200) throw new Error(`Pi-hole Listen: HTTP ${l.status} ${l.json?.error?.message || ''}`.trim());
     const vorhanden = new Map((l.json?.lists || []).map((x) => [x.address, x]));
     let neu = 0;
     for (const adresse of PIHOLE_LISTEN) {
       const x = vorhanden.get(adresse);
       if (!x) {
-        const r = await piholeAnfrage('POST', '/lists', { address: adresse, type: 'block', comment: LISTEN_KOMMENTAR, groups: [0], enabled: true });
-        if (r.status >= 300) throw new Error(`Pi-hole Liste anlegen: HTTP ${r.status}`);
+        // Pi-hole v6 will den Typ als Query-Parameter, nicht im Body
+        const r = await piholeAnfrage('POST', '/lists?type=block', { address: adresse, comment: LISTEN_KOMMENTAR, groups: [0], enabled: true });
+        if (r.status >= 300) throw new Error(`Pi-hole Liste anlegen: HTTP ${r.status} ${r.json?.error?.message || ''}`.trim());
         neu++;
       } else if (!x.enabled) {
-        const r = await piholeAnfrage('PUT', `/lists/${encodeURIComponent(adresse)}?type=block`, { type: 'block', comment: x.comment || LISTEN_KOMMENTAR, groups: x.groups?.length ? x.groups : [0], enabled: true });
-        if (r.status >= 300) throw new Error(`Pi-hole Liste einschalten: HTTP ${r.status}`);
+        const r = await piholeAnfrage('PUT', `/lists/${encodeURIComponent(adresse)}?type=block`, { comment: x.comment || LISTEN_KOMMENTAR, groups: x.groups?.length ? x.groups : [0], enabled: true });
+        if (r.status >= 300) throw new Error(`Pi-hole Liste einschalten: HTTP ${r.status} ${r.json?.error?.message || ''}`.trim());
         neu++;
       }
     }
@@ -263,7 +264,7 @@ export async function schutzPihole(erzwingen = false) {
     // 2) SafeSearch-Umleitung (dnsmasq): nur ändern, wenn sich etwas geändert hat
     const soll = await safesearchZeilen(s.youtube);
     const c = await piholeAnfrage('GET', '/config/misc/dnsmasq_lines');
-    if (c.status !== 200) throw new Error(`Pi-hole Einstellungen: HTTP ${c.status}`);
+    if (c.status !== 200) throw new Error(`Pi-hole Einstellungen: HTTP ${c.status} ${c.json?.error?.message || ''}`.trim());
     const ist = Array.isArray(c.json?.config?.misc?.dnsmasq_lines) ? c.json.config.misc.dnsmasq_lines : [];
     const fremde = ist.filter((z) => !istEigeneZeile(z));
     const eigeneIst = ist.filter(istEigeneZeile);
