@@ -211,21 +211,27 @@ const SAFESEARCH = [
   { ziel: 'YOUTUBE', namen: ['www.youtube.com', 'm.youtube.com', 'youtubei.googleapis.com', 'youtube.googleapis.com', 'www.youtube-nocookie.com'] },
 ];
 const EIGENE_ZIELE = ['forcesafesearch.google.com', 'strict.bing.com', 'safe.duckduckgo.com', 'restrict.youtube.com', 'restrictmoderate.youtube.com'];
-const istEigeneZeile = (z) => /^(host-record|cname)=/.test(z) && EIGENE_ZIELE.some((t) => z.split(',').map((x) => x.trim()).includes(t) || z.startsWith(`host-record=${t},`));
 const gueltigV4 = (ip) => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((x) => Number(x) <= 255);
 const gueltigV6 = (ip) => /^[0-9a-f:]+$/i.test(ip) && ip.includes(':');
+// Eigene Einträge erkennen: lokaler DNS-Eintrag auf ein SafeSearch-Ziel bzw. CNAME, der auf ein SafeSearch-Ziel zeigt
+const istEigenerHost = (z) => EIGENE_ZIELE.includes(String(z).trim().split(/\s+/)[1]);
+const istEigenerCname = (z) => EIGENE_ZIELE.includes(String(z).split(',')[1]?.trim());
 
-async function safesearchZeilen(youtube) {
-  const zeilen = [];
+// Pi-hole v6 erlaubt dnsmasq_lines nicht über die API, aber lokale DNS-Einträge und CNAMEs (wie in der Weboberfläche).
+// Ein CNAME-Ziel muss Pi-hole lokal kennen – darum bekommt jedes SafeSearch-Ziel einen lokalen DNS-Eintrag.
+async function safesearchEintraege(youtube) {
+  const hosts = [];
+  const cnames = [];
   for (const e of SAFESEARCH) {
     const ziel = e.ziel === 'YOUTUBE' ? (youtube === 'streng' ? 'restrict.youtube.com' : 'restrictmoderate.youtube.com') : e.ziel;
     const v4 = (await dns.resolve4(ziel).catch(() => [])).filter(gueltigV4);
     const v6 = (await dns.resolve6(ziel).catch(() => [])).filter(gueltigV6);
     if (!v4.length) continue; // ohne Adresse lieber gar nicht umleiten als DNS kaputt machen
-    zeilen.push(`host-record=${ziel},${[...v4.slice(0, 1), ...v6.slice(0, 1)].join(',')}`);
-    zeilen.push(`cname=${e.namen.join(',')},${ziel}`);
+    hosts.push(`${v4[0]} ${ziel}`);
+    if (v6.length) hosts.push(`${v6[0]} ${ziel}`);
+    for (const n of e.namen) cnames.push(`${n},${ziel}`);
   }
-  return zeilen;
+  return { hosts, cnames, dienste: new Set(hosts.map((h) => h.split(' ')[1])).size };
 }
 
 let piholeLaeuft = false;
@@ -261,20 +267,24 @@ export async function schutzPihole(erzwingen = false) {
       ereignis('info', `Fokus-Schutz: ${neu} Sperrliste(n) in Pi-hole eingetragen, Gravity läuft.`);
     }
 
-    // 2) SafeSearch-Umleitung (dnsmasq): nur ändern, wenn sich etwas geändert hat
-    const soll = await safesearchZeilen(s.youtube);
-    const c = await piholeAnfrage('GET', '/config/misc/dnsmasq_lines');
+    // 2) SafeSearch-Umleitung (lokale DNS-Einträge + CNAMEs): nur ändern, wenn sich etwas geändert hat
+    const soll = await safesearchEintraege(s.youtube);
+    const c = await piholeAnfrage('GET', '/config/dns');
     if (c.status !== 200) throw new Error(`Pi-hole Einstellungen: HTTP ${c.status} ${c.json?.error?.message || ''}`.trim());
-    const ist = Array.isArray(c.json?.config?.misc?.dnsmasq_lines) ? c.json.config.misc.dnsmasq_lines : [];
-    const fremde = ist.filter((z) => !istEigeneZeile(z));
-    const eigeneIst = ist.filter(istEigeneZeile);
-    if (soll.length && JSON.stringify(eigeneIst) !== JSON.stringify(soll)) {
-      const r = await piholeAnfrage('PATCH', '/config', { config: { misc: { dnsmasq_lines: [...fremde, ...soll] } } }, true, 30_000);
+    const istHosts = Array.isArray(c.json?.config?.dns?.hosts) ? c.json.config.dns.hosts : [];
+    const istCnames = Array.isArray(c.json?.config?.dns?.cnameRecords) ? c.json.config.dns.cnameRecords : [];
+    const gleich = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    if (soll.hosts.length && (!gleich(istHosts.filter(istEigenerHost), soll.hosts) || !gleich(istCnames.filter(istEigenerCname), soll.cnames))) {
+      const neu = {
+        hosts: [...istHosts.filter((z) => !istEigenerHost(z)), ...soll.hosts],
+        cnameRecords: [...istCnames.filter((z) => !istEigenerCname(z)), ...soll.cnames],
+      };
+      const r = await piholeAnfrage('PATCH', '/config', { config: { dns: neu } }, true, 30_000);
       if (r.status >= 300) throw new Error(`SafeSearch in Pi-hole: HTTP ${r.status} ${r.json?.error?.message || ''}`.trim());
       ereignis('info', `Fokus-Schutz: SafeSearch-Umleitung in Pi-hole gesetzt (YouTube ${s.youtube}).`);
     }
 
-    s.pihole = { zeit: Date.now(), fehler: null, listen: PIHOLE_LISTEN.length, safesearch: soll.length / 2 };
+    s.pihole = { zeit: Date.now(), fehler: null, listen: PIHOLE_LISTEN.length, safesearch: soll.dienste };
   } catch (e) {
     s.pihole = { ...s.pihole, zeit: Date.now(), fehler: e.message };
   } finally {
