@@ -11,8 +11,8 @@ android {
         applicationId = "ch.kerim.zentrale.fokus"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.4.1"
     }
 
     // Fester Schlüssel, damit spätere Versionen über die installierte App drüber installiert werden können.

@@ -17,6 +17,8 @@ import { piholeAnfrage } from './collect/services.mjs';
 import { ereignis } from './ereignisse.mjs';
 import { sofortMelden } from './tagescheck.mjs';
 
+// Hostnamen des Schutz-DNS (Privates DNS am Handy), die Pi-hole nie sperren darf
+const SCHUTZ_DNS_NAMEN = ['family.adguard-dns.com', 'dns-family.adguard.com'];
 export const SCHUTZ_DNS = { name: 'family.adguard-dns.com', v4: ['94.140.14.15', '94.140.15.16'], v6: ['2a10:50c0::bad1:ff', '2a10:50c0::bad2:ff'] };
 
 // Liste für die Geräte (Domains, gilt auch für Subdomains; dazu die gesperrten Suchmaschinen) und Listen für Pi-hole (Adblock-Format).
@@ -265,6 +267,16 @@ export async function schutzPihole(erzwingen = false) {
       // Gravity lädt die Listen; auf dem Pi kann das ein paar Minuten dauern.
       piholeAnfrage('POST', '/action/gravity', undefined, true, 600_000).catch(() => {});
       ereignis('info', `Fokus-Schutz: ${neu} Sperrliste(n) in Pi-hole eingetragen, Gravity läuft.`);
+    }
+
+    // 1b) Schutz-DNS erlauben: Die DoH-Sperrliste sperrt sonst auch family.adguard-dns.com – dann kann das Handy
+    //     «Privates DNS» nicht auflösen und hat mit Tailscale gar kein Internet mehr.
+    const erl = await piholeAnfrage('GET', '/domains/allow/exact');
+    const erlaubt = new Set((erl.json?.domains || []).map((d) => d.domain));
+    for (const d of SCHUTZ_DNS_NAMEN) {
+      if (erlaubt.has(d)) continue;
+      const r = await piholeAnfrage('POST', '/domains/allow/exact', { domain: d, comment: LISTEN_KOMMENTAR, groups: [0], enabled: true });
+      if (r.status >= 300 && r.status !== 409) throw new Error(`Pi-hole Ausnahme ${d}: HTTP ${r.status} ${r.json?.error?.message || ''}`.trim());
     }
 
     // 2) SafeSearch-Umleitung (lokale DNS-Einträge + CNAMEs): nur ändern, wenn sich etwas geändert hat

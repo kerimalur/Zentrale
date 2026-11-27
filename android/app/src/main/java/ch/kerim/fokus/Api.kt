@@ -69,7 +69,7 @@ object Api {
             val (art, name) = teilen(key)
             eintraege.put(JSONObject().put("art", art).put("name", name).put("sek", sek))
         }
-        val body = JSONObject().put("version", "android-1.4").put("eintraege", eintraege).put("parken", parken).put("schutz", schutz)
+        val body = JSONObject().put("version", "android-1.4.1").put("eintraege", eintraege).put("parken", parken).put("schutz", schutz)
         if (jetzt != null) {
             val (art, name) = teilen(jetzt)
             body.put("jetzt", JSONObject().put("art", art).put("name", name))

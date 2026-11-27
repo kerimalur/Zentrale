@@ -368,8 +368,8 @@ class FokusService : AccessibilityService() {
     private fun einstellungGesperrt(): Boolean {
         val root = rootInActiveWindow ?: return false
         val texte = bildschirmTexte(root, 400)
-        // «Privates DNS» ändern – nur sperren, wenn es gerade stimmt (sonst muss man es ja einstellen können)
-        if (texte.any { it.contains("hostname des anbieters") || it.contains("private dns provider hostname") } && schutz.dnsOk()) return true
+        // «Privates DNS» bleibt änderbar (sonst sperrt man sich bei einem DNS-Problem ganz aus dem Internet aus).
+        // Wer es ändert, verliert sofort alle Browser und die Zentrale meldet es – das genügt als Schutz.
         // Solange der Schutz nicht vollständig eingerichtet ist (Geräteadministrator aus), nichts weiter sperren
         if (!schutz.adminAktiv()) return false
         val unsere = texte.any { it == "fokus" || it.contains("fokus (zentrale)") }
