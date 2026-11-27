@@ -329,7 +329,10 @@ export function schutzZustand(geraete) {
 }
 
 // Hintergrund (stündlich aus fokusLauf): Liste aktualisieren, Pi-hole abgleichen.
+let ersterLauf = true;
 export async function schutzLauf() {
   await schutzListeLaden();
-  await schutzPihole();
+  // Nach jedem Neustart (z. B. Update) sofort abgleichen, nicht erst nach 6 Stunden
+  await schutzPihole(ersterLauf);
+  ersterLauf = false;
 }
