@@ -21,7 +21,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Version = '1.3'
+$Version = '1.4'
 $Ordner = Join-Path $env:APPDATA 'FokusAgent'
 $ConfigDatei = Join-Path $Ordner 'config.json'
 $Skript = Join-Path $Ordner 'fokus-agent.ps1'
@@ -204,7 +204,7 @@ if ($SchutzLauf) {
     return $true
   }
 
-  # Firefox-Browser (Zen, Firefox, Floorp, LibreWolf, Waterfox): Sperren über distribution\policies.json neben der EXE.
+  # Firefox-Browser (Zen, Firefox, Floorp, LibreWolf, Waterfox): «Sicheres DNS» aus, über distribution\policies.json neben der EXE.
   # Gefunden werden sie über die laufenden Programme; Änderungen gelten ab dem nächsten Start des Browsers.
   function Firefox-Dateien($web) {
     $ordner = New-Object System.Collections.Generic.List[string]
@@ -226,12 +226,8 @@ if ($SchutzLauf) {
       if (-not $obj.policies) { $obj | Add-Member -NotePropertyName policies -NotePropertyValue ([pscustomobject]@{}) -Force }
       $vorher = $obj | ConvertTo-Json -Depth 20
       $obj.policies | Add-Member -NotePropertyName DNSOverHTTPS -NotePropertyValue ([pscustomobject]@{ Enabled = $false; Locked = $true }) -Force
-      if (@($web).Count -gt 0) {
-        $muster = @(@($web) | ForEach-Object { "*://*.$_/*" })
-        $obj.policies | Add-Member -NotePropertyName WebsiteFilter -NotePropertyValue ([pscustomobject]@{ Block = $muster }) -Force
-      } else {
-        $obj.policies.PSObject.Properties.Remove('WebsiteFilter')
-      }
+      # Die Webseiten-Sperre (WebsiteFilter) ist abgeschaltet: Zen sperrte damit alle Seiten. Eine frühere Sperre wird entfernt.
+      $obj.policies.PSObject.Properties.Remove('WebsiteFilter')
       $nachher = $obj | ConvertTo-Json -Depth 20
       if ($vorher -ne $nachher -or -not (Test-Path $datei)) {
         if (-not (Test-Path $dist)) { New-Item -ItemType Directory -Path $dist -Force -ErrorAction Stop | Out-Null }
