@@ -7,6 +7,7 @@
 #   & ([scriptblock]::Create((irm https://DEINE-ZENTRALE/agent/windows.ps1))) -Schutz
 #   Die Schutz-Wache läuft als SYSTEM, setzt jede Minute SafeSearch-Richtlinien für Chrome/Edge/Brave, schaltet
 #   «Sicheres DNS» in den Browsern ab und stellt den DNS der Netzwerkkarten auf AdGuard Family (18+-Sperre, SafeSearch).
+#   Gesperrte Seiten der Zentrale trägt sie zusätzlich in die Hosts-Datei ein (gilt für jeden Browser).
 #   Wird etwas davon verändert, stellt sie es wieder her und die Zentrale meldet es aufs Handy.
 param(
   [string]$Koppeln,
@@ -21,7 +22,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Version = '1.4'
+$Version = '1.5'
 $Ordner = Join-Path $env:APPDATA 'FokusAgent'
 $ConfigDatei = Join-Path $Ordner 'config.json'
 $Skript = Join-Path $Ordner 'fokus-agent.ps1'
@@ -238,6 +239,40 @@ if ($SchutzLauf) {
     return $geaendert
   }
 
+  # Hosts-Datei: gesperrte Seiten zeigen auf 0.0.0.0 – gilt für jeden Browser und jede App, auch ohne Tailscale.
+  function Hosts-Setzen($web) {
+    $pfad = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+    $start = '# >>> FOKUS-SPERREN (von der Zentrale verwaltet, nicht von Hand aendern)'
+    $ende = '# <<< FOKUS-SPERREN'
+    $namen = New-Object System.Collections.Generic.SortedSet[string]
+    foreach ($d in @($web)) {
+      $d = "$d".Trim().ToLower()
+      if ($d -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') { continue }
+      [void]$namen.Add($d)
+      foreach ($pre in 'www', 'm', 'mobile', 'i', 'web', 'old', 'new', 'api', 'app') { [void]$namen.Add("$pre.$d") }
+    }
+    $zeilen = New-Object System.Collections.Generic.List[string]
+    if ($namen.Count -gt 0) {
+      $liste = @($namen)
+      foreach ($ip in '0.0.0.0', '::') {
+        for ($i = 0; $i -lt $liste.Count; $i += 8) {
+          $zeilen.Add("$ip " + (($liste[$i..([Math]::Min($i + 7, $liste.Count - 1))]) -join ' '))
+        }
+      }
+    }
+    $block = if ($zeilen.Count -gt 0) { ($start, ($zeilen -join "`r`n"), $ende) -join "`r`n" } else { '' }
+    $text = [IO.File]::ReadAllText($pfad)
+    $muster = '(?s)[ \t]*' + [regex]::Escape($start) + '.*?' + [regex]::Escape($ende) + '[ \t]*(\r?\n)?'
+    $alt = [regex]::Match($text, $muster)
+    $altBlock = if ($alt.Success) { $alt.Value.Trim() } else { '' }
+    if ($altBlock -eq $block) { return $false }
+    $ohne = [regex]::Replace($text, $muster, '').TrimEnd()
+    $neu = if ($block) { $ohne + "`r`n`r`n" + $block + "`r`n" } else { $ohne + "`r`n" }
+    [IO.File]::WriteAllText($pfad, $neu, (New-Object System.Text.UTF8Encoding $false))
+    Clear-DnsClientCache -ErrorAction SilentlyContinue
+    return $true
+  }
+
   function Schutz-Anwenden($youtube, $web, $webNeu) {
     $zurueck = New-Object System.Collections.Generic.List[string]
     $fehler = New-Object System.Collections.Generic.List[string]
@@ -266,6 +301,10 @@ if ($SchutzLauf) {
       $gf = Firefox-Dateien $web
       if ($gf -and -not $webNeu) { $zurueck.Add('Richtlinien Zen/Firefox') }
     } catch { $fehler.Add('Richtlinien Zen/Firefox nicht setzbar') }
+    try {
+      $gh = Hosts-Setzen $web
+      if ($gh -and -not $webNeu) { $zurueck.Add('Hosts-Datei') }
+    } catch { $fehler.Add('Hosts-Datei nicht setzbar') }
 
     $karten = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
     foreach ($k in $karten) {
