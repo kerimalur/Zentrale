@@ -334,7 +334,9 @@ class FokusService : AccessibilityService() {
             val urlId = browser[pkg]
             val urlKnoten = urlId?.let { root.findAccessibilityNodeInfosByViewId(it).firstOrNull() }
             if (urlKnoten == null) {
-                // Keine Adressleiste = Einstellungen des Browsers: «Sicheres DNS» nicht ändern lassen
+                // Keine Adressleiste = Einstellungen des Browsers: «Sicheres DNS» nicht ändern lassen.
+                // Zeigt der Bildschirm eine Webseite (z. B. die als App installierte Zentrale), sind es keine Einstellungen.
+                if (hatWebseite(root)) return false
                 if (bildschirmTexte(root, 300).any { it.contains("sicheres dns") || it.contains("secure dns") }) {
                     sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Fokus-Schutz: «Sicheres DNS» ist gesperrt") }
                     return true
@@ -376,6 +378,18 @@ class FokusService : AccessibilityService() {
         val unsere = texte.any { it == "fokus" || it.contains("fokus (zentrale)") }
         if (!unsere) return false
         return texte.any { t -> sperrWoerter.any { t.contains(it) } }
+    }
+
+    private fun hatWebseite(root: AccessibilityNodeInfo): Boolean {
+        var anzahl = 0
+        fun gehen(n: AccessibilityNodeInfo?, tiefe: Int): Boolean {
+            if (n == null || anzahl > 400 || tiefe > 30) return false
+            anzahl++
+            if (n.className?.toString() == "android.webkit.WebView") return true
+            for (i in 0 until n.childCount) if (gehen(n.getChild(i), tiefe + 1)) return true
+            return false
+        }
+        return gehen(root, 0)
     }
 
     private fun bildschirmTexte(root: AccessibilityNodeInfo, max: Int): List<String> {
