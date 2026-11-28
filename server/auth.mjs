@@ -1,11 +1,12 @@
-// Login mit Passwort, Sitzung per Cookie (30 Tage), Schutz gegen Durchprobieren.
+// Login mit Passwort, Sitzung per Cookie (90 Tage, verlängert sich bei jeder Nutzung wie bei einer App), Schutz gegen Durchprobieren.
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
 import { db, save } from './store.mjs';
 import { zweifaktorAktiv, codePruefen } from './zweifaktor.mjs';
 
 const COOKIE = 'zentrale_sitzung';
-const DAUER = 7 * 24 * 3600 * 1000; // 7 Tage, danach neu anmelden
+const DAUER = 90 * 24 * 3600 * 1000; // 90 Tage ohne Nutzung, danach neu anmelden (2FA nur bei einem neuen Login)
+const ERNEUERN_NACH = 24 * 3600 * 1000; // Sitzung höchstens einmal pro Tag verlängern
 const versuche = new Map(); // ip -> [zeitstempel]
 
 export function parseCookies(header = '') {
@@ -70,9 +71,31 @@ export function login(req, passwort, code) {
   const token = crypto.randomBytes(32).toString('hex');
   const sitzungen = db().sitzungen;
   for (const [k, v] of Object.entries(sitzungen)) if (v.bis < jetzt) delete sitzungen[k];
-  sitzungen[hash(token)] = { bis: jetzt + DAUER, ip };
+  sitzungen[hash(token)] = { bis: jetzt + DAUER, ip, erneuert: jetzt };
   save();
   return { ok: true, cookie: `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${DAUER / 1000}` };
+}
+
+/** Gleitende Sitzung: Wer die Zentrale nutzt, bleibt angemeldet. Gibt ein neues Cookie zurück, wenn verlängert wurde. */
+export function sitzungErneuern(req) {
+  const token = parseCookies(req.headers.cookie)[COOKIE];
+  if (!token) return null;
+  const s = db().sitzungen[hash(token)];
+  const jetzt = Date.now();
+  if (!s || s.bis < jetzt || jetzt - (s.erneuert || 0) < ERNEUERN_NACH) return null;
+  s.bis = jetzt + DAUER;
+  s.erneuert = jetzt;
+  save();
+  return `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${DAUER / 1000}`;
+}
+
+/** Nur fürs Log: Warum ist diese Anfrage nicht angemeldet? */
+export function abgelehntGrund(req) {
+  const token = parseCookies(req.headers.cookie)[COOKIE];
+  if (!token) return `kein Cookie (Cookie-Header ${String(req.headers.cookie || '').length} Zeichen)`;
+  const s = db().sitzungen[hash(token)];
+  if (!s) return 'Sitzung unbekannt (Cookie da, aber auf dem Server nicht gespeichert)';
+  return s.bis < Date.now() ? 'Sitzung abgelaufen' : 'ok';
 }
 
 export function logout(req) {

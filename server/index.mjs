@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, ensureDataDir } from './config.mjs';
 import { load, db, save } from './store.mjs';
-import { istAngemeldet, login, logout, sitzungenZustand, andereAbmelden } from './auth.mjs';
+import { istAngemeldet, login, logout, sitzungenZustand, andereAbmelden, sitzungErneuern, abgelehntGrund } from './auth.mjs';
 import { zweifaktorZustand, einrichtungStarten, einrichtungBestaetigen, ausschalten as zweifaktorAus, notfallNeu } from './zweifaktor.mjs';
 import { terminalUpgrade } from './terminal.mjs';
 import { schnell, mittel, langsam, sehrLangsam, speicherLauf, zeitplan, snapshot, sshNurSchluesselSetzen, manuelleSzene, laufwerkeListe, cloudJetzt, tsPeers } from './monitor.mjs';
@@ -138,7 +138,11 @@ async function api(req, res, url) {
     }
   }
 
-  if (!istAngemeldet(req)) return json(res, 401, { fehler: 'Nicht angemeldet' });
+  if (!istAngemeldet(req)) {
+    console.warn(`[login] 401 ${p}: ${abgelehntGrund(req)}`);
+    return json(res, 401, { fehler: 'Nicht angemeldet' });
+  }
+  { const neu = sitzungErneuern(req); if (neu) res.setHeader('Set-Cookie', neu); }
   // Schutz gegen fremde Seiten: Änderungen nur mit eigenem Header.
   if (m !== 'GET' && req.headers['x-zentrale'] !== '1') return json(res, 403, { fehler: 'Verboten' });
 
@@ -528,7 +532,8 @@ function agentDatei(res, pfad) {
   res.end(inhalt);
 }
 
-const server = http.createServer(async (req, res) => {
+// Viele Cookies derselben Domain (alle Dienste teilen den Tailscale-Namen) sollen nicht zu «431 Header zu gross» führen.
+const server = http.createServer({ maxHeaderSize: 64 * 1024 }, async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
