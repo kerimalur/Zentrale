@@ -329,10 +329,6 @@ class FokusService : AccessibilityService() {
                 sperrenAktion { performGlobalAction(GLOBAL_ACTION_HOME); hinweis("${label(pkg)} ist gesperrt – nur Chrome ist erlaubt (Fokus-Schutz)") }
                 return true
             }
-            if (!schutz.dnsOk()) {
-                sperrenAktion { performGlobalAction(GLOBAL_ACTION_HOME); hinweis("Browser gesperrt: Privates DNS muss auf ${schutz.dnsName} stehen (Einstellungen → Netzwerk & Internet → Privates DNS)") }
-                return true
-            }
             val root = rootInActiveWindow ?: return false
             val urlId = browser[pkg]
             val urlKnoten = urlId?.let { root.findAccessibilityNodeInfosByViewId(it).firstOrNull() }
@@ -350,6 +346,10 @@ class FokusService : AccessibilityService() {
                 return true
             }
             val host = hostVon(text)
+            if (host != null && !schutz.dnsOk() && schutz.suchseiteOhneSchutz(host)) {
+                sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Ohne DNS-Schutz gesperrt: Tailscale einschalten (mit Tailscale-DNS) oder Privates DNS auf ${schutz.dnsName}") }
+                return true
+            }
             if (host != null && schutz.hostGesperrt(host)) {
                 sperrenAktion { performGlobalAction(GLOBAL_ACTION_BACK); hinweis("Seite gesperrt (Fokus-Schutz)") }
                 return true

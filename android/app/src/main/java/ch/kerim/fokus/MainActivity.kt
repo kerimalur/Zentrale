@@ -82,7 +82,7 @@ class MainActivity : Activity() {
 
     private fun zeichnen() {
         val sz = FokusService.instanz?.schutz ?: schutzLokal
-        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}|${sz.dnsOk()}|${sz.adminAktiv()}|${sz.listeAnzahl}"
+        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}|${sz.dnsArt()}|${sz.adminAktiv()}|${sz.listeAnzahl}"
         if (ansicht == letzteAnsicht) return
         // Während der Eingabe nicht neu zeichnen
         if (!s.gekoppelt && letzteAnsicht.startsWith("false|") && wurzel.childCount > 0) { letzteAnsicht = ansicht; return }
@@ -133,10 +133,15 @@ class MainActivity : Activity() {
             val gruen = Color.parseColor("#15803d")
             val rot = Color.parseColor("#b42318")
             wurzel.addView(text("Fokus-Schutz", 20f, true))
-            val dnsOk = schutz.dnsOk()
-            wurzel.addView(text(if (dnsOk) "Privates DNS: ${schutz.dnsName} ✓" else "Privates DNS: FEHLT – alle Browser sind gesperrt", 16f, true, if (dnsOk) gruen else rot))
+            val dnsArt = schutz.dnsArt()
+            val dnsOk = dnsArt != Schutz.DnsSchutz.KEINER
+            wurzel.addView(text(when (dnsArt) {
+                Schutz.DnsSchutz.TAILSCALE -> "DNS-Schutz: Tailscale (Pi-hole) ✓"
+                Schutz.DnsSchutz.ADGUARD -> "DNS-Schutz: Privates DNS ${schutz.dnsName} ✓"
+                else -> "DNS-Schutz: FEHLT – Google, Bing, DuckDuckGo und YouTube im Browser gesperrt"
+            }, 16f, true, if (dnsOk) gruen else rot))
             if (!dnsOk) {
-                wurzel.addView(text("Einstellungen → Netzwerk & Internet → Privates DNS → «Hostname des Anbieters für privates DNS» → ${schutz.dnsName} → Speichern."))
+                wurzel.addView(text("Tailscale einschalten (mit Tailscale-DNS) – oder Privates DNS auf ${schutz.dnsName} stellen. Beides zusammen geht nicht: Privates DNS übersteuert Tailscale, dann ist die Zentrale nicht erreichbar."))
                 wurzel.addView(knopf("Netzwerk-Einstellungen öffnen") { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
             }
             val admin = schutz.adminAktiv()
@@ -152,7 +157,7 @@ class MainActivity : Activity() {
             val anzahl = schutz.listeAnzahl
             wurzel.addView(text(if (anzahl > 0) "18+-Liste: ${"%,d".format(anzahl).replace(',', '\'')} Seiten gesperrt" else "18+-Liste: noch nicht geladen (kommt mit der nächsten Verbindung zur Zentrale)", 14f,
                 farbe = if (anzahl > 0) gruen else rot))
-            wurzel.addView(text("Erlaubter Browser: Chrome. Andere Browser, Suchmaschinen ohne SafeSearch und 18+-Seiten sind gesperrt – auch ohne Tailscale.", 12f, farbe = Color.GRAY))
+            wurzel.addView(text("Erlaubter Browser: Chrome. Andere Browser, Suchmaschinen ohne SafeSearch und 18+-Seiten sind gesperrt.", 12f, farbe = Color.GRAY))
 
             // Handy-Parkplatz
             wurzel.addView(text("Handy-Parkplatz", 20f, true))

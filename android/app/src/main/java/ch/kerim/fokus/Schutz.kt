@@ -106,45 +106,81 @@ class Schutz(private val ctx: Context, private val speicher: Speicher) {
 
     fun istFremderBrowser(pkg: String): Boolean = pkg in browserPakete() && pkg !in erlaubteBrowser
 
-    // ---------- Privates DNS ----------
-    private var dnsZeit = 0L
-    private var dnsWert = true
+    // ---------- DNS-Schutz ----------
+    // Zwei gleichwertige Wege (beide erzwingen SafeSearch und sperren 18+ auf DNS-Ebene):
+    //  1) Tailscale an, mit Tailscale-DNS → Pi-hole
+    //  2) «Privates DNS» auf AdGuard Family (geht ohne Tailscale)
+    // Beides zusammen geht auf Android nicht: Privates DNS übersteuert das Tailscale-DNS, dann findet das Handy die Zentrale nicht mehr.
+    enum class DnsSchutz { TAILSCALE, ADGUARD, KEINER }
 
-    /** Steht «Privates DNS» auf dem Schutz-DNS? Ohne Netz (offline) gilt es als in Ordnung. */
-    fun dnsOk(): Boolean {
+    private var dnsZeit = 0L
+    private var dnsWert = DnsSchutz.TAILSCALE
+
+    fun dnsArt(): DnsSchutz {
         val nun = System.currentTimeMillis()
         if (nun - dnsZeit < 3000) return dnsWert
         dnsZeit = nun
-        dnsWert = dnsPruefen()
+        dnsWert = try { dnsPruefen() } catch (_: Exception) { DnsSchutz.TAILSCALE } // im Zweifel nicht aussperren
         return dnsWert
     }
 
-    private fun dnsPruefen(): Boolean {
+    /** Ist einer der beiden DNS-Schutzwege aktiv? */
+    fun dnsOk(): Boolean = dnsArt() != DnsSchutz.KEINER
+
+    private fun privatesDnsOk(): Boolean? {
         val soll = dnsName.lowercase()
-        // 1) Einstellung direkt lesen (geht auf den meisten Geräten)
-        try {
-            val modus = Settings.Global.getString(ctx.contentResolver, "private_dns_mode")
-            if (modus != null) {
-                val name = Settings.Global.getString(ctx.contentResolver, "private_dns_specifier")?.trim()?.lowercase()
-                return modus == "hostname" && name == soll
-            }
-        } catch (_: Exception) {}
-        // 2) Sonst über die aktiven Netze (ohne VPN wie Tailscale)
         return try {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            var gesehen = false
-            @Suppress("DEPRECATION")
-            for (n in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(n) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                gesehen = true
-                val lp = cm.getLinkProperties(n) ?: continue
-                if (lp.privateDnsServerName?.lowercase() == soll) return true
-            }
-            !gesehen
-        } catch (_: Exception) { true }
+            val modus = Settings.Global.getString(ctx.contentResolver, "private_dns_mode") ?: return null
+            val name = Settings.Global.getString(ctx.contentResolver, "private_dns_specifier")?.trim()?.lowercase()
+            modus == "hostname" && name == soll
+        } catch (_: Exception) { null }
     }
+
+    /** Tailscale-DNS aktiv? Das VPN-Netz hat dann einen DNS-Server im Tailscale-Bereich (100.64.0.0/10). */
+    private fun tailscaleDnsAktiv(): Boolean {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        for (n in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(n) ?: continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            val lp = cm.getLinkProperties(n) ?: continue
+            if (lp.dnsServers.any { a -> val b = a.address; b.size == 4 && (b[0].toInt() and 0xff) == 100 && (b[1].toInt() and 0xff) in 64..127 }) return true
+        }
+        return false
+    }
+
+    private fun keinNetz(): Boolean = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.none { n -> cm.getNetworkCapabilities(n)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
+    } catch (_: Exception) { false }
+
+    private fun dnsPruefen(): DnsSchutz {
+        if (privatesDnsOk() == true) return DnsSchutz.ADGUARD
+        if (tailscaleDnsAktiv()) return DnsSchutz.TAILSCALE
+        // Ohne Netz gibt es nichts zu schützen (und nichts zu melden)
+        if (keinNetz()) return DnsSchutz.TAILSCALE
+        // Einstellung nicht lesbar und kein VPN: über die aktiven Netze prüfen
+        if (privatesDnsOk() == null) {
+            try {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                @Suppress("DEPRECATION")
+                for (n in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(n) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    if (cm.getLinkProperties(n)?.privateDnsServerName?.lowercase() == dnsName.lowercase()) return DnsSchutz.ADGUARD
+                }
+            } catch (_: Exception) { return DnsSchutz.TAILSCALE }
+        }
+        return DnsSchutz.KEINER
+    }
+
+    /**
+     * Ohne DNS-Schutz kann SafeSearch nicht erzwungen werden. Dann sind nur diese Suchseiten (genau diese Hosts,
+     * nicht ihre Unterseiten wie docs.google.com) im Browser gesperrt – alles andere inkl. Zentrale läuft normal.
+     */
+    fun suchseiteOhneSchutz(host: String): Boolean = host.lowercase().trimEnd('.') in OHNE_SCHUTZ_GESPERRT
 
     // ---------- Schutz gegen Deinstallation ----------
     fun adminKomponente() = ComponentName(ctx, AdminEmpfaenger::class.java)
@@ -156,9 +192,10 @@ class Schutz(private val ctx: Context, private val speicher: Speicher) {
     // ---------- Zustand für die Zentrale ----------
     fun bericht(): JSONObject {
         val gruende = JSONArray()
-        val dns = dnsOk()
+        val art = dnsArt()
+        val dns = art != DnsSchutz.KEINER
         val admin = adminAktiv()
-        if (!dns) gruende.put("Privates DNS steht nicht auf $dnsName")
+        if (!dns) gruende.put("Kein DNS-Schutz (weder Tailscale mit Pi-hole noch Privates DNS $dnsName)")
         if (!admin) gruende.put("Schutz vor Deinstallation (Geräteadministrator) ist aus")
         if (listeAnzahl == 0) gruende.put("18+-Liste noch nicht geladen")
         return JSONObject()
@@ -171,6 +208,11 @@ class Schutz(private val ctx: Context, private val speicher: Speicher) {
 
     companion object {
         const val STANDARD_DNS = "family.adguard-dns.com"
+        val OHNE_SCHUTZ_GESPERRT = setOf(
+            "google.com", "www.google.com", "google.ch", "www.google.ch", "google.de", "www.google.de",
+            "bing.com", "www.bing.com", "duckduckgo.com", "www.duckduckgo.com", "html.duckduckgo.com",
+            "youtube.com", "www.youtube.com", "m.youtube.com",
+        )
         val STANDARD_BROWSER = setOf("com.android.chrome")
         /** Apps, die Links öffnen können, aber keine Browser sind (bleiben erlaubt; Schutz dort über Privates DNS). */
         val KEINE_BROWSER = setOf("com.google.android.googlequicksearchbox")
