@@ -21,7 +21,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Version = '1.2'
+$Version = '1.3'
 $Ordner = Join-Path $env:APPDATA 'FokusAgent'
 $ConfigDatei = Join-Path $Ordner 'config.json'
 $Skript = Join-Path $Ordner 'fokus-agent.ps1'
@@ -204,6 +204,44 @@ if ($SchutzLauf) {
     return $true
   }
 
+  # Firefox-Browser (Zen, Firefox, Floorp, LibreWolf, Waterfox): Sperren über distribution\policies.json neben der EXE.
+  # Gefunden werden sie über die laufenden Programme; Änderungen gelten ab dem nächsten Start des Browsers.
+  function Firefox-Dateien($web) {
+    $ordner = New-Object System.Collections.Generic.List[string]
+    foreach ($n in 'zen', 'firefox', 'floorp', 'librewolf', 'waterfox') {
+      foreach ($p in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) {
+        try { if ($p.Path) { $o = Split-Path $p.Path -Parent; if (-not $ordner.Contains($o)) { $ordner.Add($o) } } } catch {}
+      }
+    }
+    foreach ($o in @("$env:ProgramFiles\Mozilla Firefox", "${env:ProgramFiles(x86)}\Mozilla Firefox", "$env:ProgramFiles\Zen Browser")) {
+      if ((Test-Path $o) -and -not $ordner.Contains($o)) { $ordner.Add($o) }
+    }
+    $geaendert = $false
+    foreach ($o in $ordner) {
+      $dist = Join-Path $o 'distribution'
+      $datei = Join-Path $dist 'policies.json'
+      $obj = $null
+      if (Test-Path $datei) { try { $obj = Get-Content $datei -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $obj = $null } }
+      if (-not $obj) { $obj = [pscustomobject]@{} }
+      if (-not $obj.policies) { $obj | Add-Member -NotePropertyName policies -NotePropertyValue ([pscustomobject]@{}) -Force }
+      $vorher = $obj | ConvertTo-Json -Depth 20
+      $obj.policies | Add-Member -NotePropertyName DNSOverHTTPS -NotePropertyValue ([pscustomobject]@{ Enabled = $false; Locked = $true }) -Force
+      if (@($web).Count -gt 0) {
+        $muster = @(@($web) | ForEach-Object { "*://*.$_/*" })
+        $obj.policies | Add-Member -NotePropertyName WebsiteFilter -NotePropertyValue ([pscustomobject]@{ Block = $muster }) -Force
+      } else {
+        $obj.policies.PSObject.Properties.Remove('WebsiteFilter')
+      }
+      $nachher = $obj | ConvertTo-Json -Depth 20
+      if ($vorher -ne $nachher -or -not (Test-Path $datei)) {
+        if (-not (Test-Path $dist)) { New-Item -ItemType Directory -Path $dist -Force -ErrorAction Stop | Out-Null }
+        [IO.File]::WriteAllText($datei, $nachher, (New-Object System.Text.UTF8Encoding $false))
+        $geaendert = $true
+      }
+    }
+    return $geaendert
+  }
+
   function Schutz-Anwenden($youtube, $web, $webNeu) {
     $zurueck = New-Object System.Collections.Generic.List[string]
     $fehler = New-Object System.Collections.Generic.List[string]
@@ -228,6 +266,10 @@ if ($SchutzLauf) {
       $g = (Wert-Sicherstellen $ff 'Locked' 1 'DWord') -or $g
       if ($g) { $zurueck.Add('Richtlinien Firefox') }
     } catch { $fehler.Add('Richtlinien Firefox nicht setzbar') }
+    try {
+      $gf = Firefox-Dateien $web
+      if ($gf -and -not $webNeu) { $zurueck.Add('Richtlinien Zen/Firefox') }
+    } catch { $fehler.Add('Richtlinien Zen/Firefox nicht setzbar') }
 
     $karten = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })
     foreach ($k in $karten) {
