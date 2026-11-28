@@ -40,6 +40,11 @@ class Speicher(ctx: Context) {
         get() = p.getString("schutzListeHash", "")!!
         set(v) = p.edit().putString("schutzListeHash", v).apply()
 
+    /** Die letzte Sperre mit App und Grund (zur Fehlersuche, wird in der App angezeigt). */
+    var sperrGrund: String
+        get() = p.getString("sperrGrund", "")!!
+        set(v) = p.edit().putString("sperrGrund", v).apply()
+
     // ---------- Handy-Parkplatz ----------
     /** Beginn der laufenden Parkzeit (ms), 0 = nicht geparkt. */
     var parkSeit: Long

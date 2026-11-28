@@ -264,6 +264,7 @@ class FokusService : AccessibilityService() {
         if (nun - letzteAuswertung < 350) return
         letzteAuswertung = nun
         val pkg = event.packageName?.toString() ?: return
+        aktuellesPaket = pkg
         if (pkg in ignorierte) return
         // Fokus-Schutz (18+, SafeSearch, Browser, Einstellungen) gilt immer – auch ohne Kopplung und ohne Zentrale
         if (schutzPruefen(pkg)) return
@@ -403,7 +404,15 @@ class FokusService : AccessibilityService() {
         f()
     }
 
+    private var aktuellesPaket = ""
+
     private fun hinweis(text: String) {
+        try {
+            if (::speicher.isInitialized) {
+                val zeit = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.GERMANY).format(java.util.Date())
+                speicher.sperrGrund = "$zeit  $aktuellesPaket (${label(aktuellesPaket)})\n$text"
+            }
+        } catch (_: Exception) {}
         val nun = System.currentTimeMillis()
         if (nun - letzterHinweis < 5000) return
         letzterHinweis = nun

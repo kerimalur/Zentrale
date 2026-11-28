@@ -82,7 +82,7 @@ class MainActivity : Activity() {
 
     private fun zeichnen() {
         val sz = FokusService.instanz?.schutz ?: schutzLokal
-        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}|${sz.dnsArt()}|${sz.adminAktiv()}|${sz.listeAnzahl}"
+        val ansicht = "${s.gekoppelt}|${dienstAn()}|${s.letzterStatus}|${s.parkSeit}|${dndErlaubt()}|${kabellosLaedt()}|${sz.dnsArt()}|${sz.adminAktiv()}|${sz.listeAnzahl}|${s.sperrGrund}"
         if (ansicht == letzteAnsicht) return
         // Während der Eingabe nicht neu zeichnen
         if (!s.gekoppelt && letzteAnsicht.startsWith("false|") && wurzel.childCount > 0) { letzteAnsicht = ansicht; return }
@@ -144,6 +144,7 @@ class MainActivity : Activity() {
                 wurzel.addView(text("Tailscale einschalten (mit Tailscale-DNS) – oder Privates DNS auf ${schutz.dnsName} stellen. Beides zusammen geht nicht: Privates DNS übersteuert Tailscale, dann ist die Zentrale nicht erreichbar."))
                 wurzel.addView(knopf("Netzwerk-Einstellungen öffnen") { startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) })
             }
+            if (s.sperrGrund.isNotEmpty()) wurzel.addView(text("Letzte Sperre: ${s.sperrGrund}", 14f, false, rot))
             val admin = schutz.adminAktiv()
             wurzel.addView(text(if (admin) "Schutz vor Deinstallation: an ✓" else "Schutz vor Deinstallation: AUS", 16f, true, if (admin) gruen else rot))
             if (!admin) {
