@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export default function Login() {
   const [passwort, setPasswort] = useState('');
@@ -7,6 +7,13 @@ export default function Login() {
   const [codeNoetig, setCodeNoetig] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laedt, setLaedt] = useState(false);
+
+  // Schon angemeldet (z. B. Web-App wurde von der Login-Seite aus installiert)? Dann direkt weiter.
+  useEffect(() => {
+    fetch('/api/state', { credentials: 'same-origin', cache: 'no-store' })
+      .then((r) => { if (r.ok) location.replace('/'); })
+      .catch(() => {});
+  }, []);
 
   async function anmelden(e: React.FormEvent) {
     e.preventDefault();
