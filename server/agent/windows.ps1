@@ -21,7 +21,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Version = '1.1'
+$Version = '1.2'
 $Ordner = Join-Path $env:APPDATA 'FokusAgent'
 $ConfigDatei = Join-Path $Ordner 'config.json'
 $Skript = Join-Path $Ordner 'fokus-agent.ps1'
@@ -188,7 +188,23 @@ if ($SchutzLauf) {
     return $geaendert
   }
 
-  function Schutz-Anwenden($youtube) {
+  # Die Liste gehört der Wache: genau Suchmaschinen + Webseiten-Sperren der Zentrale, nichts anderes.
+  function Liste-Setzen($pfad, $soll) {
+    $soll = @($soll | Where-Object { $_ } | Sort-Object -Unique)
+    $neu = $false
+    if (-not (Test-Path $pfad)) { New-Item -Path $pfad -Force -ErrorAction Stop | Out-Null; $neu = $true }
+    $props = Get-ItemProperty -Path $pfad -ErrorAction SilentlyContinue
+    $nummern = @()
+    if ($props) { $nummern = @($props.PSObject.Properties | Where-Object { $_.Name -match '^\d+$' }) }
+    $ist = @($nummern | ForEach-Object { "$($_.Value)" } | Sort-Object -Unique)
+    if (-not $neu -and (($ist -join '|') -eq ($soll -join '|'))) { return $false }
+    foreach ($n in $nummern) { Remove-ItemProperty -Path $pfad -Name $n.Name -ErrorAction Stop }
+    $i = 1
+    foreach ($w in $soll) { New-ItemProperty -Path $pfad -Name "$i" -Value $w -PropertyType String -Force -ErrorAction Stop | Out-Null; $i++ }
+    return $true
+  }
+
+  function Schutz-Anwenden($youtube, $web, $webNeu) {
     $zurueck = New-Object System.Collections.Generic.List[string]
     $fehler = New-Object System.Collections.Generic.List[string]
     $yt = if ($youtube -eq 'streng') { 2 } else { 1 }
@@ -200,7 +216,9 @@ if ($SchutzLauf) {
         $g = (Wert-Sicherstellen $pfad 'ForceBingSafeSearch' 2 'DWord') -or $g
         $g = (Wert-Sicherstellen $pfad 'ForceYouTubeRestrict' $yt 'DWord') -or $g
         $g = (Wert-Sicherstellen $pfad 'DnsOverHttpsMode' 'off' 'String') -or $g
-        $g = (Liste-Sicherstellen "$pfad\URLBlocklist" $Suchmaschinen) -or $g
+        # Eine neue Liste aus der Zentrale ist kein Umgehungsversuch und wird nicht gemeldet
+        $gl = Liste-Setzen "$pfad\URLBlocklist" ($Suchmaschinen + $web)
+        if ($gl -and -not $webNeu) { $g = $true }
         if ($g) { $zurueck.Add("Richtlinien $name") }
       } catch { $fehler.Add("Richtlinien $name nicht setzbar") }
     }
@@ -231,11 +249,14 @@ if ($SchutzLauf) {
 
   $sc = if (Test-Path $SchutzConfig) { Get-Content $SchutzConfig -Raw | ConvertFrom-Json } else { $null }
   $youtube = if ($sc -and $sc.youtube) { $sc.youtube } else { 'moderat' }
+  $web = if ($sc -and $sc.web) { @($sc.web) } else { @() }
+  $webNeu = $true
   $letzteMeldung = [DateTime]::MinValue
   $offen = New-Object System.Collections.Generic.List[string]
 
   while ($true) {
-    $r = Schutz-Anwenden $youtube
+    $r = Schutz-Anwenden $youtube $web $webNeu
+    $webNeu = $false
     try { [IO.File]::WriteAllText($SchutzLebt, (Get-Date).ToString('o')) } catch {}
     # Beim allerersten Lauf ist alles neu – das ist kein Umgehungsversuch. Danach zählt jede Änderung.
     if (-not (Test-Path $SchutzEingerichtet)) {
@@ -254,6 +275,15 @@ if ($SchutzLauf) {
           $youtube = $a.schutz.youtube
           try { $sc.youtube = $youtube } catch { $sc | Add-Member -NotePropertyName youtube -NotePropertyValue $youtube -Force }
           try { $sc | ConvertTo-Json | Set-Content $SchutzConfig -Encoding UTF8 } catch {}
+        }
+        if ($null -ne $a.web) {
+          $neuesWeb = @($a.web | Where-Object { $_ } | Sort-Object -Unique)
+          if (($neuesWeb -join '|') -ne (@($web | Sort-Object -Unique) -join '|')) {
+            $web = $neuesWeb
+            $webNeu = $true
+            try { $sc.web = $web } catch { $sc | Add-Member -NotePropertyName web -NotePropertyValue $web -Force }
+            try { $sc | ConvertTo-Json -Depth 4 | Set-Content $SchutzConfig -Encoding UTF8 } catch {}
+          }
         }
       } catch {} # Zentrale nicht erreichbar (z. B. Tailscale aus): Schutz wirkt trotzdem, Meldung folgt später
     }

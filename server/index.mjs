@@ -23,7 +23,7 @@ import { tvAbfragen, tvTaste, tvLautstaerke, tvEinschalten } from './tv.mjs';
 import { garminDaten, garminHistorie } from './collect/garmin.mjs';
 import { tagescheckSenden } from './tagescheck.mjs';
 import { schutzListe, schutzWacheBericht, schutzSetzen, schutzListeLaden, schutzPihole } from './schutz.mjs';
-import { fokusZustand, fokusLauf, koppelcodeErzeugen, koppeln, geraetVonToken, geraetEntfernen, geraetSetzen as fokusGeraetSetzen, bericht as fokusBericht, diagnoseSpeichern, sperreSetzen, sperreLoeschen, kategorieSetzen, piholeSync, parkKonfigSetzen } from './fokus.mjs';
+import { fokusZustand, fokusLauf, koppelcodeErzeugen, koppeln, geraetVonToken, geraetEntfernen, geraetSetzen as fokusGeraetSetzen, bericht as fokusBericht, diagnoseSpeichern, sperreSetzen, sperreLoeschen, kategorieSetzen, piholeSync, parkKonfigSetzen, webSperrenFuerGeraet } from './fokus.mjs';
 import { dukascopyTakt, dukascopyZustand } from './dukascopy.mjs';
 import { tradingZustand, tradingPaar, tradingLauf, tradingNeuLaden, tradingEinstellungenSetzen, tradingTestMeldung, gvaPruefer, gvaMonat, gvaDetail, PAARE } from './trading.mjs';
 import { heuteZustand, anmeldeUrl, rueckkehr, trennen as googleTrennen, mailAktion, scanStarten, scanZustand, absenderAktion, werbefilterSetzen, terminNeu, aufgabeNeu, aufgabeErledigt } from './google.mjs';
@@ -122,7 +122,7 @@ async function api(req, res, url) {
     const g = geraetVonToken(req);
     if (!g) return json(res, 401, { fehler: 'Ungültiges Token' });
     const r = schutzWacheBericht(g, await body(req));
-    return r.fehler ? json(res, r.status || 400, { fehler: r.fehler }) : json(res, 200, r);
+    return r.fehler ? json(res, r.status || 400, { fehler: r.fehler }) : json(res, 200, { ...r, web: webSperrenFuerGeraet(g) });
   }
 
   // ---------- Google-Anmeldung: Rückkehr von Google (ohne Cookie, weil die Weiterleitung von accounts.google.com kommt; geschützt über «state») ----------

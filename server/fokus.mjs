@@ -311,6 +311,30 @@ function sperrenFuerGeraet(g) {
     .concat(g.websperre ? fokusDb().sperren.filter((s) => s.typ === 'domain' && sperreAktiv(s)).map((s) => ({ id: s.id, typ: 'domain', wert: s.wert })) : []);
 }
 
+// Welche Webseiten zu einer App-Sperre gehören – damit eine Sperre («Instagram») auch auf Computern greift.
+const APP_DOMAINS = {
+  instagram: ['instagram.com'], tiktok: ['tiktok.com'], reddit: ['reddit.com', 'redd.it'],
+  telegram: ['telegram.org', 'telegram.me', 't.me'], snapchat: ['snapchat.com'], facebook: ['facebook.com', 'fb.com'],
+  twitter: ['twitter.com', 'x.com'], youtube: ['youtube.com', 'youtu.be'], twitch: ['twitch.tv'], discord: ['discord.com', 'discord.gg'],
+  whatsapp: ['whatsapp.com'], pinterest: ['pinterest.com'], netflix: ['netflix.com'],
+};
+
+/** Alle Webseiten, die auf diesem Gerät gerade gesperrt sein sollen (Webseiten-Sperren + Web-Adressen der App-Sperren). */
+export function webSperrenFuerGeraet(g) {
+  const out = new Set();
+  for (const s of fokusDb().sperren) {
+    if (!sperreAktiv(s)) continue;
+    const fuerUns = s.geraete === 'alle' || !Array.isArray(s.geraete) || s.geraete.includes(g.id);
+    if (s.typ === 'domain') {
+      if (g.websperre !== false) { const d = sauber(s.wert); if (d.includes('.')) out.add(d); }
+    } else if (s.typ === 'app' && fuerUns) {
+      const w = String(s.wert || '').trim().toLowerCase();
+      for (const [name, doms] of Object.entries(APP_DOMAINS)) if (w && w.includes(name)) doms.forEach((d) => out.add(d));
+    }
+  }
+  return [...out].sort();
+}
+
 const sauber = (w) => String(w || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
 
 // Pro Ziel (Webseite, App, Bereich) gibt es genau eine Sperre. Der Schlüssel macht Schreibweisen gleich (www., Gross/Klein).
