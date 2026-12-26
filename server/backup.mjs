@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, hostPath } from './config.mjs';
 import { db, save } from './store.mjs';
-import { ausfuehren, tagKey, eingehaengt } from './util.mjs';
+import { ausfuehren, aufHost, tagKey, eingehaengt } from './util.mjs';
 import { container, pausieren, fortsetzen, execZuDatei } from './collect/docker.mjs';
 import { vaultwardenDaten } from './collect/services.mjs';
 import { ereignis } from './ereignisse.mjs';
@@ -86,14 +86,16 @@ export async function backupStarten() {
       }
     }
 
-    // 2. Spiegeln
+    // 2. Spiegeln. rsync läuft direkt auf dem Pi mit den echten Pfaden: Ab Version 3.5 löst es Pfade Stück für Stück auf
+    // und findet über /proc/1/root aus dem Container das Ziel nicht mehr («change_dir … No such file or directory»).
     const spiegel = path.join(ziel, 'zentrale-backup', 'aktuell');
-    const aeltere = path.join(ziel, 'zentrale-backup', 'aeltere', tagKey());
+    const spiegelHost = path.join(config.backup.ziel, 'zentrale-backup', 'aktuell');
+    const aeltereHost = path.join(config.backup.ziel, 'zentrale-backup', 'aeltere', tagKey());
     fs.mkdirSync(spiegel, { recursive: true });
-    const args = ['-a', '--delete', '--backup', `--backup-dir=${aeltere}`, '--stats', '--exclude=*.tmp'];
+    const args = ['-a', '--delete', '--backup', `--backup-dir=${aeltereHost}`, '--stats', '--exclude=*.tmp'];
     for (const x of config.backup.ausschliessen) args.push(`--exclude=${x}`);
-    args.push(quelle.replace(/\/?$/, '/'), spiegel + '/');
-    const r = await ausfuehren('nice', ['-n', '19', 'ionice', '-c3', 'rsync', ...args], { timeout: 6 * 3600_000 });
+    args.push(config.backup.quelle.replace(/\/?$/, '/'), spiegelHost + '/');
+    const r = await aufHost('nice', ['-n', '19', 'ionice', '-c3', 'rsync', ...args], { timeout: 6 * 3600_000 });
     if (!r.ok && r.code !== 24) throw new Error('rsync: ' + (r.stderr || '').slice(0, 300)); // 24 = Dateien verschwanden während Kopie (harmlos)
     const bytes = Number((r.stdout.match(/Total transferred file size: ([\d,.']+)/) || [])[1]?.replace(/[,.']/g, '') || 0);
 
