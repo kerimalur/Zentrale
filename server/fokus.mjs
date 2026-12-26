@@ -19,13 +19,16 @@ const BEREICHE = {
   snap_spotlight: 'Snapchat Spotlight',
 };
 // Wie die Handy-App einen Bereich erkennt (View-IDs der fremden App). Liegt hier, damit sich IDs ohne neue APK korrigieren lassen.
-// selected: Knoten muss als ausgewählt markiert sein. aktion: klick (auf View-ID) oder zurueck.
+// selected: Knoten muss als ausgewählt markiert sein. aktion: klick (auf View-ID), zurueck oder zurueck_klick (erst zurück, dann klick).
+// baum: Element-Baum selbst durchsuchen (nötig für IDs, die Android nicht über die Suche findet). weitere: zusätzliche Erkennungen (ab App 1.4.5).
 const BEREICH_REGELN = {
   insta_reels: { paket: 'com.instagram.android', ids: ['clips_tab'], selected: true, aktion: { typ: 'klick', id: 'feed_tab' } },
   insta_explore: { paket: 'com.instagram.android', ids: ['search_tab'], selected: true, aktion: { typ: 'klick', id: 'feed_tab' } },
   yt_shorts: { paket: 'com.google.android.youtube', ids: ['reel_recycler', 'reel_player_page_container'], selected: false, aktion: { typ: 'zurueck' } },
-  snap_stories: { paket: 'com.snapchat.android', ids: ['df_large_story'], selected: false, aktion: { typ: 'klick', id: 'ngs_chat_icon_container' } },
-  snap_spotlight: { paket: 'com.snapchat.android', ids: ['spotlight_container'], selected: false, aktion: { typ: 'klick', id: 'ngs_chat_icon_container' } },
+  snap_stories: { paket: 'com.snapchat.android', ids: ['df_large_story'], selected: false, aktion: { typ: 'klick', id: 'ngs_chat_icon_container' },
+    // Vorgeschlagene Story direkt über das Tab-Symbol geöffnet: Player öffentlicher Storys. Nie opera_viewer oder chrome_title nehmen, das könnte Snaps von Freunden treffen.
+    weitere: [{ ids: ['context_chrome_header/chrome_subscribe_button', 'context_chrome_header/notification_opt_in_view'], baum: true, aktion: { typ: 'zurueck_klick', id: 'ngs_chat_icon_container' } }] },
+  snap_spotlight: { paket: 'com.snapchat.android', ids: ['spotlight_container'], selected: false, baum: true, aktion: { typ: 'klick', id: 'ngs_chat_icon_container' } },
 };
 const AUFBEWAHRUNG_TAGE = 400;
 const ONLINE_MS = 3 * 60_000;

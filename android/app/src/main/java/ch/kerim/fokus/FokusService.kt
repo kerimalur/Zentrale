@@ -125,6 +125,7 @@ class FokusService : AccessibilityService() {
         instanz = null
         if (::parken.isInitialized) parken.stop()
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(nachpruefung)
         speichern()
         return super.onUnbind(intent)
     }
@@ -260,10 +261,30 @@ class FokusService : AccessibilityService() {
             return
         }
         if (event == null || !::speicher.isInitialized) return
-        val nun = System.currentTimeMillis()
-        if (nun - letzteAuswertung < 350) return
-        letzteAuswertung = nun
         val pkg = event.packageName?.toString() ?: return
+        val nun = System.currentTimeMillis()
+        if (nun - letzteAuswertung < 350) {
+            // Nicht verwerfen: Ist das der letzte Wechsel auf dem Bildschirm, käme sonst keine Prüfung mehr
+            nachpruefen(400)
+            return
+        }
+        auswerten(pkg)
+    }
+
+    private val nachpruefung = Runnable {
+        if (inspektorBis > System.currentTimeMillis()) return@Runnable
+        val pkg = vordergrundPaket() ?: return@Runnable
+        try { auswerten(pkg) } catch (_: Exception) {}
+    }
+
+    private fun nachpruefen(ms: Long) {
+        handler.removeCallbacks(nachpruefung)
+        handler.postDelayed(nachpruefung, ms)
+    }
+
+    private fun auswerten(pkg: String) {
+        letzteAuswertung = System.currentTimeMillis()
+        baumIds = null
         aktuellesPaket = pkg
         if (pkg in ignorierte) return
         // Fokus-Schutz (18+, SafeSearch, Browser, Einstellungen) gilt immer – auch ohne Kopplung und ohne Zentrale
@@ -295,8 +316,9 @@ class FokusService : AccessibilityService() {
             if (typ == "bereich") {
                 val r = regeln.optJSONObject(wert) ?: continue
                 if (r.optString("paket") != pkg) continue
-                if (bereichAktiv(pkg, r)) {
-                    sperrenAktion { bereichAktion(pkg, r) }
+                val treffer = bereichTreffer(pkg, r)
+                if (treffer != null) {
+                    sperrenAktion { bereichAktion(pkg, treffer) }
                     return
                 }
             }
@@ -413,7 +435,7 @@ class FokusService : AccessibilityService() {
 
     private fun sperrenAktion(f: () -> Unit) {
         val nun = System.currentTimeMillis()
-        if (nun - letzteAktion < 1200) return
+        if (nun - letzteAktion < 1200) { nachpruefen(1250 - (nun - letzteAktion)); return }
         letzteAktion = nun
         f()
     }
@@ -433,26 +455,68 @@ class FokusService : AccessibilityService() {
         handler.post { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
     }
 
+    /** Die Erkennung, die auf den aktuellen Bildschirm passt: zuerst «weitere», dann die Hauptregel. Sonst null. */
+    private fun bereichTreffer(pkg: String, r: JSONObject): JSONObject? {
+        val weitere = r.optJSONArray("weitere")
+        if (weitere != null) for (i in 0 until weitere.length()) {
+            val w = weitere.optJSONObject(i) ?: continue
+            if (bereichAktiv(pkg, w)) return w
+        }
+        return if (bereichAktiv(pkg, r)) r else null
+    }
+
     private fun bereichAktiv(pkg: String, r: JSONObject): Boolean {
         val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
         val ids = r.optJSONArray("ids") ?: return false
         val selected = r.optBoolean("selected", false)
         for (i in 0 until ids.length()) {
             val nodes = root.findAccessibilityNodeInfosByViewId("$pkg:id/${ids.getString(i)}")
             if (nodes.any { !selected || it.isSelected }) return true
         }
-        return false
+        if (!r.optBoolean("baum", false)) return false
+        val baum = baumIds ?: baumSammeln(root).also { baumIds = it }
+        return (0 until ids.length()).any { (if (selected) "*" else "") + ids.getString(it) in baum }
+    }
+
+    /** IDs des aktuellen Bildschirms, pro Auswertung nur einmal gesammelt. «*id» = Element ist ausgewählt. */
+    private var baumIds: Set<String>? = null
+
+    /** Liest alle IDs aus dem Element-Baum (gleich wie der Inspektor). Manche Apps vergeben IDs, die die Android-Suche nicht kennt. */
+    private fun baumSammeln(root: AccessibilityNodeInfo): Set<String> {
+        val r = HashSet<String>()
+        var anzahl = 0
+        fun gehen(n: AccessibilityNodeInfo?, tiefe: Int) {
+            if (n == null || anzahl > 1500 || tiefe > 40) return
+            anzahl++
+            val id = n.viewIdResourceName?.substringAfter(":id/")
+            if (id != null) { r.add(id); if (n.isSelected) r.add("*$id") }
+            for (i in 0 until n.childCount) gehen(n.getChild(i), tiefe + 1)
+        }
+        gehen(root, 0)
+        return r
     }
 
     private fun bereichAktion(pkg: String, r: JSONObject) {
         val a = r.optJSONObject("aktion")
-        if (a != null && a.optString("typ") == "klick") {
-            val root = rootInActiveWindow
-            val ziel = root?.findAccessibilityNodeInfosByViewId("$pkg:id/${a.optString("id")}")?.firstOrNull()
-            if (ziel != null && klicken(ziel)) { hinweis("Bereich gesperrt"); return }
+        val id = a?.optString("id").orEmpty()
+        when (a?.optString("typ")) {
+            "klick" -> if (idKlicken(pkg, id)) { hinweis("Bereich gesperrt"); return }
+            "zurueck_klick" -> {
+                // Zuerst den Player schliessen, danach zum Ziel (z. B. Chat) wechseln
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                handler.postDelayed({ try { if (vordergrundPaket() == pkg) idKlicken(pkg, id) } catch (_: Exception) {} }, 600)
+                hinweis("Bereich gesperrt")
+                return
+            }
         }
         performGlobalAction(GLOBAL_ACTION_BACK)
         hinweis("Bereich gesperrt")
+    }
+
+    private fun idKlicken(pkg: String, id: String): Boolean {
+        val ziel = rootInActiveWindow?.findAccessibilityNodeInfosByViewId("$pkg:id/$id")?.firstOrNull() ?: return false
+        return klicken(ziel)
     }
 
     private fun klicken(n: AccessibilityNodeInfo): Boolean {
